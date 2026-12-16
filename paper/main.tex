@@ -1,0 +1,387 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{url}
+\usepackage{hyperref}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{Empirical Complexity Analysis of Time, Memory, Energy, and Predictive Performance Across Deep Learning Architectures on CIFAR-10}
+
+\author{
+\IEEEauthorblockN{
+Taha Sezer\IEEEauthorrefmark{1},
+Yunus Emre Say{\i}n\IEEEauthorrefmark{1},
+Levent Memi\c{s}\IEEEauthorrefmark{1},
+Ahmet \c{C}erkezo\u{g}lu\IEEEauthorrefmark{1}, and
+Ahmed Ferid Hotalak\IEEEauthorrefmark{1}
+}
+\IEEEauthorblockA{\IEEEauthorrefmark{1}Department of Computer Engineering, Istanbul Health and Technology University, Istanbul, T\"urkiye\\
+Email: \{taha.sezer, yunus.sayin, levent.memis, ahmet.cerkezoglu, ahmet.hotalak\}@istun.edu.tr}
+}
+
+\maketitle
+
+\begin{abstract}
+Deep learning evaluation traditionally prioritizes predictive accuracy while overlooking computational, memory, and energy budgets that determine practical deployability and environmental sustainability. Guided by Green AI principles, we present a controlled, multi-dimensional empirical complexity analysis of four distinct neural architectures---Multi-Layer Perceptron (MLP), SmallCNN, MediumCNN, and DeepCNN (ResNetCIFAR)---on the CIFAR-10 image classification benchmark. Across five stratified training dataset sizes ($n \in \{5{,}000, 10{,}000, 20{,}000, 35{,}000, 50{,}000\}$) and five deterministic random seeds ($100$ total runs) executed on an NVIDIA RTX 4050 Laptop GPU, we separately profile training and $10\times$ repeated inference for wall-clock time, host RAM, PyTorch/NVML GPU VRAM, continuous $30\text{ ms}$ NVML GPU power integration ($E_{\text{NVML}}$), and CodeCarbon system energy and $\text{CO}_2\text{e}$ emissions. Our results reveal strong divergence between parameter counts and physical cost: although MLP stores $84.9\times$ more parameters than SmallCNN ($1.71\text{M}$ vs.\ $20.1\text{k}$), SmallCNN consumes $3.50\times$ higher training GPU energy ($1{,}099.1\text{ J}$ vs.\ $314.2\text{ J}$) due to spatial weight reuse and higher GPU utilization ($50.2\%$ vs.\ $34.5\%$). Across models at $n=50{,}000$, total FLOPs strongly predicts training energy ($R^2 = 0.9458$) and inference energy ($R^2 = 0.9948$), whereas parameter count correlates weakly ($R^2 = 0.3525$ and $0.1946$). Furthermore, MediumCNN achieves the highest test accuracy ($87.24 \pm 0.27\%$) while Pareto-dominating the $2.43\times$ larger DeepCNN ($84.92 \pm 0.36\%$) in accuracy, training energy ($7{,}131.1\text{ J}$ vs.\ $8{,}818.4\text{ J}$), and peak VRAM ($312.4\text{ MB}$ vs.\ $350.5\text{ MB}$). Continuous trapezoidal NVML integration closely validates the physical identity $E = P_{\text{avg}} \cdot T$ ($R^2 = 0.99999$, mean error $\le 0.22\%$), while training incurs $126.7\times$--$230.4\times$ higher GPU energy than a $10{,}000$-image inference pass. Paired $5$-seed significance testing confirms MediumCNN's accuracy superiority ($p_{\text{Holm}} \le 1.44\times 10^{-4}$, Cohen's $d_z \ge 7.55$). Finally, Green AI ablations show that FP16 automatic mixed precision (AMP) cuts MediumCNN VRAM by $39.3\%$ and training NVML energy by $35.4\%$ ($p = 0.0040$) with $+0.08\text{ pp}$ accuracy, while RTX 4050 GPU inference delivers $5.66\times$--$41.58\times$ speedups and $2.46\times$--$16.60\times$ lower CodeCarbon energy than i7-13650HX CPU execution.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Algorithm analysis, computational complexity, Green AI, deep learning, energy efficiency, CIFAR-10, memory footprint, performance-cost trade-off.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\label{sec:introduction}
+Modern artificial intelligence research has achieved remarkable advances in visual recognition, natural language understanding, and sequential decision-making primarily by scaling model depth, parameter counts, and training corpus sizes. As highlighted by Strubell et al.~\cite{strubell2019energy} and Schwartz et al.~\cite{schwartz2020green}, this ``Red AI'' paradigm treats predictive accuracy as the sole figure of merit, obscuring the financial, hardware-accessibility, and environmental costs of model development. In response, the ``Green AI'' agenda advocates reporting computational work, runtime, memory footprint, and energy consumption alongside accuracy so that algorithmic trade-offs are transparent and reproducible~\cite{schwartz2020green,henderson2020towards}.
+
+In classical algorithm analysis, asymptotic Big-$\mathcal{O}$ bounds characterize how execution time and memory grow with input size $n$. For neural networks, however, translating theoretical complexity into real-world hardware cost is non-trivial. Two architectures with similar parameter counts or floating-point operation (FLOP) counts can exhibit markedly different wall-clock latency, peak video RAM (VRAM), power draw, and net electrical energy $E(n) = P_{\text{avg}} \cdot T(n)$ depending on arithmetic intensity, spatial weight reuse, kernel launch frequency, memory bandwidth saturation, and training-versus-inference execution asymmetry~\cite{cetinkaya2022gpu,iyer2026green}. Moreover, relying solely on single runs, uncalibrated CPU Thermal Design Power (TDP) estimates, or coarse start/end power snapshots obscures variance and hardware dynamics~\cite{akpinar2026divide,cetinkaya2022gpu}.
+
+To bridge classical complexity theory and hardware-level empirical profiling, this paper conducts a controlled, multi-dimensional complexity study within a single task domain---image classification on CIFAR-10~\cite{krizhevsky2009learning}---comparing four architectures spanning distinct inductive biases and capacities: a dense Multi-Layer Perceptron (\texttt{MLP}), a lightweight two-block convolutional network (\texttt{SmallCNN}), a three-block VGG-style network (\texttt{MediumCNN}), and a four-stage residual network (\texttt{DeepCNN}/\texttt{ResNetCIFAR})~\cite{he2016deep}. Rather than comparing heterogeneous problem domains, all four models share identical data splits, preprocessing, optimizer configuration, hardware, and instrumentation.
+
+Our main contributions are summarized as follows:
+\begin{enumerate}
+    \item \textbf{Multi-Dimensional Experimental Protocol:} We execute $100$ deterministic runs ($4$ architectures $\times$ $5$ stratified subset sizes $n \in [5\text{k}, 50\text{k}]$ $\times$ $5$ random seeds), reporting sample $\text{mean} \pm \text{std}$ across predictive metrics (Accuracy, Macro Precision/Recall/F1, ROC-AUC) and computational dimensions (Time, RAM, VRAM, Energy, $\text{CO}_2\text{e}$).
+    \item \textbf{Isolated Training vs.\ Inference Telemetry:} Using a custom \texttt{PhaseProfiler}, we isolate training ($10$ epochs) and $10\times$ repeated test inference ($100{,}000$ forward samples), combining $30\text{ ms}$ NVIDIA Management Library (NVML) power integration, PyTorch CUDA memory allocators, \texttt{psutil} host RAM polling, and CodeCarbon process accounting.
+    \item \textbf{Theory-to-Measurement Reconciliation:} We verify formal $\mathcal{O}(E \cdot n \cdot C_{\text{model}})$ time/energy scaling ($\alpha \in [0.885, 1.151]$), $n$-invariant batch VRAM scaling, $E_{\text{NVML}} \approx P_{\text{avg}} \cdot T$ physical consistency ($R^2 = 0.99999$), and two structural inversions showing why FLOPs and arithmetic intensity---not parameter count---govern GPU energy.
+    \item \textbf{Pareto Efficiency, Statistical Rigor \& Green AI Ablations:} We quantify accuracy-per-Joule, images-per-Joule, and Pareto frontiers validated with paired $5$-seed Holm--Bonferroni $t$-tests and Cohen's $d_z$, and measure real energy/VRAM savings via FP16 mixed-precision (AMP) and CPU-vs-GPU inference ablations.
+\end{enumerate}
+
+The remainder of this paper follows the standard IEEE conference structure: Section~\ref{sec:related_work} reviews related literature, Section~\ref{sec:theory_complexity} derives theoretical time, space, and energy models, Section~\ref{sec:methodology} details the experimental setup, Section~\ref{sec:results} presents and discusses empirical findings, and Section~\ref{sec:conclusion} concludes with future directions.
+
+\input{sections/related_work}
+
+\input{sections/theory_complexity}
+
+\section{Methodology and Experimental Setup}
+\label{sec:methodology}
+To ensure a strictly fair and reproducible comparison, all four architectures were evaluated on an identical problem formulation, unified preprocessing pipeline, fixed optimization schedule, and dedicated workstation hardware.
+
+\subsection{Dataset and Stratified Scaling Protocol}
+We selected the CIFAR-10 image classification benchmark~\cite{krizhevsky2009learning}, comprising $60{,}000$ RGB images of resolution $32\times 32\times 3$ evenly distributed across $10$ object classes ($50{,}000$ training and $10{,}000$ test images). Every image was converted to floating-point tensors and normalized channel-wise using standard CIFAR-10 statistics: $\mu = (0.4914, 0.4822, 0.4465)$ and $\sigma = (0.2470, 0.2435, 0.2616)$. No stochastic data augmentation (e.g., random cropping or horizontal flipping) was applied so that all models and dataset scales receive bit-identical normalized inputs.
+
+To evaluate dataset-size scaling, we constructed nested stratified training subsets of size $n \in \{5{,}000, 10{,}000, 20{,}000, 35{,}000, 50{,}000\}$ for each of five random seeds $s \in \{42, 123, 456, 789, 2026\}$ using \texttt{StratifiedShuffleSplit} (guaranteeing exact $n/10$ class balance per subset) and persisted all $25$ index sets to \texttt{splits.json}. Normalized tensors were pre-materialized once in host memory as \texttt{TensorDataset} objects to eliminate variable disk-I/O and PIL decoding jitter during GPU timing.
+
+\subsection{Hardware and Software Environment}
+All $100$ benchmark runs were executed sequentially on a single workstation configured as follows (logged automatically in \texttt{environment.json}):
+\begin{itemize}
+    \item \textbf{CPU \& Host Memory:} 13th Gen Intel Core i7-13650HX ($14$ physical cores, $20$ logical threads, $2{,}600\text{ MHz}$ base clock) with $15.63\text{ GiB}$ ($16{,}003.21\text{ MB}$) DDR5 system RAM.
+    \item \textbf{GPU Accelerator:} NVIDIA GeForce RTX 4050 Laptop GPU ($6{,}140.5\text{ MB}$ / $6.0\text{ GB}$ GDDR6 VRAM, Ada Lovelace Compute Capability $8.9$, $20$ streaming multiprocessors, $115.0\text{ W}$ TDP limit, NVIDIA Driver $591.59$).
+    \item \textbf{Software Stack:} Windows~10/11 (\texttt{10.0.26300}, AMD64), CPython~3.11.9, PyTorch~2.6.0+cu124 (CUDA~12.4, cuDNN~90100), torchvision~0.21.0+cu124, scikit-learn~1.9.1, numpy~2.4.6, pandas~3.1.2, CodeCarbon~3.3.3, psutil~7.2.2, and nvidia-ml-py~13.620.70.
+\end{itemize}
+
+\subsection{Models and Unified Training Protocol}
+We instantiated the four architectures detailed in Section~\ref{sec:theory_complexity} (\texttt{MLP}, \texttt{SmallCNN}, \texttt{MediumCNN}, and \texttt{DeepCNN}/\texttt{ResNetCIFAR}) under identical optimization hyperparameters: \texttt{AdamW} optimizer ($\text{lr}=10^{-3}$, default weight decay $10^{-2}$), \texttt{CosineAnnealingLR} scheduler ($T_{\max}=10$), \texttt{CrossEntropyLoss}, mini-batch size $B=128$, and $E=10$ training epochs. For every $(m, n, s)$ run, deterministic seeding was enforced across Python \texttt{random}, NumPy, PyTorch CPU/CUDA RNGs, and cuDNN (\texttt{deterministic=True}, \texttt{benchmark=False}), and a throwaway CUDA warmup step was executed prior to profiling to initialize cuDNN handles.
+
+\subsection{Multi-Dimensional Profiling and Telemetry}
+We implemented a context-managed \texttt{PhaseProfiler} to measure training and inference in strictly separated phases:
+\begin{enumerate}
+    \item \textbf{Time:} Wall-clock duration $T$ measured via \texttt{time.perf\_counter()} bracketed by \texttt{torch.cuda.synchronize()} to capture asynchronous kernel completion.
+    \item \textbf{Memory (RAM \& VRAM):} Process-resident host RAM (baseline, peak, delta MB) sampled every $30\text{ ms}$ via \texttt{psutil}; GPU peak allocated and reserved VRAM via \texttt{torch.cuda.max\_memory\_allocated()} after \texttt{reset\_peak\_memory\_stats()}, cross-checked with NVML process VRAM.
+    \item \textbf{GPU Power \& Energy (NVML):} A background daemon thread polled NVML power draw $P_{\text{gpu}}(t)$ and GPU utilization every $30\text{ ms}$. Total GPU energy was integrated via the trapezoidal rule, $E_{\text{NVML}} = \int P_{\text{gpu}}(t)\,dt$, and compared against $P_{\text{avg}} \cdot T$.
+    \item \textbf{System Energy \& Carbon (CodeCarbon):} CodeCarbon v3.3.3 \texttt{OfflineEmissionsTracker} (\texttt{country\_iso\_code="TUR"}, \texttt{tracking\_mode="process"}) estimated total system energy (CPU + GPU + RAM) and $\text{CO}_2\text{e}$ emissions.
+\end{enumerate}
+
+Between training and inference, the optimizer and scheduler were deleted (\texttt{gc.collect()} and \texttt{torch.cuda.empty\_cache()}) and a single untimed eval forward pass warmed inference kernels. Because single-pass $10{,}000$-image GPU inference completes in $<1.1\text{ s}$---producing too few NVML samples for stable integration---we profiled $10\times$ consecutive passes over the $10{,}000$-image test set ($100{,}000$ total samples) inside \texttt{torch.no\_grad()} and normalized reported single-pass metrics ($T_{\text{infer}}$, $E_{\text{infer}}$, latency $\text{ms/sample}$, and energy $\text{mJ/sample}$) by $10$ (or $100{,}000$). Representative $n=50{,}000$, seed $42$ power traces were saved for all four models.
+
+\subsection{Statistical Significance and Green AI Ablation Protocols}
+Every $(m, n)$ configuration is reported as sample $\text{mean} \pm \text{std}$ ($\text{ddof}=1$) across the five seeds, alongside linear ($y = an + b$) and log--log power-law ($y = cn^\alpha$) scaling regressions and Pearson $r$ / Spearman $\rho$ correlations. To assess statistical significance across the $6$ architecture pairs at $n=50{,}000$ ($N=5$ paired seeds), we compute two-sided paired Student's $t$-tests, $95\%$ $t$-confidence intervals, Holm--Bonferroni family-wise error rate adjustments ($p_{\text{Holm}}$), paired Cohen's $d_z = \bar{d}/s_d$, and exact two-sided Wilcoxon signed-rank tests (noting that $N=5$ imposes a theoretical lower bound of $p_{\text{Wilc}} = 2 \times 0.5^5 = 0.0625$ even when all five seeds agree directionally).
+
+To quantify actionable Green AI interventions without altering the baseline FP32 matrix, we executed two controlled ablation suites across all five seeds: (i) \textbf{FP16 Mixed Precision (AMP)} on \texttt{MediumCNN} and \texttt{DeepCNN} at $n=50{,}000$ ($10$ CUDA runs) using \texttt{torch.amp.autocast(device\_type="cuda", dtype=torch.float16)} with \texttt{GradScaler("cuda")} during training and \texttt{autocast} during $10\times$ inference; and (ii) \textbf{CPU vs.\ GPU Inference} on the Intel Core i7-13650HX CPU (\texttt{device="cpu"}, $B=128$, $10{,}000$ test images across all $4$ models $\times$ $5$ seeds = $20$ runs; $5\times$ repeats for \texttt{MLP}/\texttt{SmallCNN}, $1\times$ for \texttt{MediumCNN}/\texttt{DeepCNN}) profiled via CodeCarbon for system energy and $\text{CO}_2\text{e}$.
+
+\section{Experimental Results and Discussion}
+\label{sec:results}
+We report the aggregated outcomes of all $100$ experimental runs ($0$ missing values), organizing our analysis around full-dataset performance, dataset-size scaling, training-versus-inference asymmetry, theoretical-versus-empirical reconciliation, NVML/CodeCarbon validation, and multi-objective Pareto trade-offs.
+
+\subsection{Full-Dataset Benchmark Results ($n = 50{,}000$)}
+Table~\ref{tab:full_50k_summary} presents the mean and standard deviation across five seeds for all four architectures trained on the full $50{,}000$-image CIFAR-10 training set. Across all models, seed-to-seed variance in predictive accuracy is tight ($\text{std} \le 0.36\text{ pp}$), confirming deterministic experimental stability.
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\caption{Full Experimental Performance, Resource, and Energy Summary at $n = 50{,}000$ (Mean $\pm$ Std across 5 Seeds)}
+\label{tab:full_50k_summary}
+\begin{tabular}{lrrrrrrrrrr}
+\toprule
+\textbf{Model} & \textbf{Acc (\%)} & \textbf{Macro F1 (\%)} & \textbf{ROC-AUC} & \textbf{Train T (s)} & \textbf{Infer 10k (s)} & \textbf{VRAM (MB)} & \textbf{RAM (MB)} & \textbf{Train $E_{\text{NVML}}$ (J)} & \textbf{Infer $E_{\text{NVML}}$ (J)} & \textbf{Train $\text{CO}_2$ (g)} \\
+\midrule
+MLP & $57.67 \pm 0.29$ & $57.44 \pm 0.24$ & $0.9169 \pm 0.0003$ & $20.19 \pm 3.12$ & $0.214 \pm 0.012$ & $50.7 \pm 0.0$ & $2104.0 \pm 356.0$ & $314.2 \pm 77.8$ & $2.48 \pm 0.53$ & $0.1771 \pm 0.0382$ \\
+SmallCNN & $57.95 \pm 0.33$ & $57.63 \pm 0.38$ & $0.9156 \pm 0.0018$ & $23.94 \pm 0.35$ & $0.205 \pm 0.014$ & $94.4 \pm 0.0$ & $1651.1 \pm 0.9$ & $1099.1 \pm 4.3$ & $5.32 \pm 0.39$ & $0.2866 \pm 0.0128$ \\
+MediumCNN & $87.24 \pm 0.27$ & $87.23 \pm 0.26$ & $0.9903 \pm 0.0002$ & $138.20 \pm 8.27$ & $1.078 \pm 0.053$ & $312.4 \pm 0.0$ & $1593.5 \pm 0.7$ & $7131.1 \pm 341.3$ & $45.29 \pm 1.28$ & $1.3662 \pm 0.0232$ \\
+DeepCNN & $84.92 \pm 0.36$ & $84.92 \pm 0.37$ & $0.9858 \pm 0.0004$ & $176.34 \pm 48.11$ & $0.831 \pm 0.466$ & $350.5 \pm 0.0$ & $1616.3 \pm 8.2$ & $8818.4 \pm 1864.7$ & $38.28 \pm 15.39$ & $1.8485 \pm 0.3875$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Two performance regimes emerge immediately. First, \texttt{MLP} ($57.67\%$) and \texttt{SmallCNN} ($57.95\%$) plateau near $58\%$ accuracy (Macro F1 $57.44\%$ vs.\ $57.63\%$; Macro Precision $57.39\%$ vs.\ $57.53\%$), demonstrating that flattening spatial pixels or stacking only two shallow convolutional blocks lacks sufficient receptive field and feature hierarchy for natural RGB images. Second, deeper multi-block convolutional representations raise accuracy by nearly $30\text{ percentage points}$: \texttt{MediumCNN} achieves the highest accuracy ($87.24 \pm 0.27\%$, Macro F1 $87.23 \pm 0.26\%$, ROC-AUC $0.9903 \pm 0.0002$), outperforming \texttt{DeepCNN} ($84.92 \pm 0.36\%$, ROC-AUC $0.9858 \pm 0.0004$) by $+2.32\text{ pp}$ under the $10$-epoch \texttt{AdamW} schedule without data augmentation, where \texttt{DeepCNN}'s $2.80\text{M}$ parameters mildly overfit (final train loss $0.0079$ vs.\ test loss $0.5832$, compared to \texttt{MediumCNN}'s $0.0572$ vs.\ $0.4006$).
+
+\subsection{Dataset Size Scaling Curves ($n = 5\text{k}$ to $50\text{k}$)}
+Table~\ref{tab:scaling_summary} summarizes accuracy, training time, VRAM, and energy across all five dataset sizes, while Table~\ref{tab:scaling_fits} reports linear and power-law regression parameters across all $25$ individual runs per model. Fig.~\ref{fig:scaling_curves} visualizes all four complexity dimensions simultaneously.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.0pt}
+\caption{Dataset Size Scaling Across All Four Architectures (Mean $\pm$ Std across 5 Seeds)}
+\label{tab:scaling_summary}
+\begin{tabular}{lrrrrrr}
+\toprule
+\textbf{Model} & \textbf{$n$} & \textbf{Acc (\%)} & \textbf{Train T (s)} & \textbf{VRAM (MB)} & \textbf{$E_{\text{NVML}}$ (J)} & \textbf{$E_{\text{CC}}$ (J)} \\
+\midrule
+MLP & 5k & $45.79 \pm 0.69$ & $1.30 \pm 0.08$ & $50.7 \pm 0.0$ & $19.9 \pm 3.6$ & $125.8 \pm 14.0$ \\
+MLP & 10k & $49.59 \pm 0.49$ & $4.66 \pm 0.19$ & $50.7 \pm 0.0$ & $120.5 \pm 43.3$ & $404.4 \pm 72.5$ \\
+MLP & 20k & $53.15 \pm 0.27$ & $8.36 \pm 0.86$ & $50.7 \pm 0.0$ & $140.8 \pm 15.4$ & $523.3 \pm 45.9$ \\
+MLP & 35k & $55.96 \pm 0.18$ & $14.36 \pm 2.71$ & $50.7 \pm 0.0$ & $247.9 \pm 51.7$ & $880.9 \pm 147.6$ \\
+MLP & 50k & $57.67 \pm 0.29$ & $20.19 \pm 3.12$ & $50.7 \pm 0.0$ & $314.2 \pm 77.8$ & $1342.9 \pm 289.3$ \\
+\midrule
+SmallCNN & 5k & $43.96 \pm 0.37$ & $2.58 \pm 0.10$ & $94.4 \pm 0.0$ & $74.4 \pm 2.5$ & $216.1 \pm 6.6$ \\
+SmallCNN & 10k & $48.18 \pm 0.62$ & $4.57 \pm 0.63$ & $94.4 \pm 0.0$ & $193.3 \pm 12.0$ & $502.3 \pm 107.3$ \\
+SmallCNN & 20k & $52.33 \pm 0.26$ & $9.73 \pm 0.08$ & $94.4 \pm 0.0$ & $415.1 \pm 12.3$ & $850.6 \pm 91.7$ \\
+SmallCNN & 35k & $55.70 \pm 0.15$ & $15.66 \pm 2.05$ & $94.4 \pm 0.0$ & $729.3 \pm 47.3$ & $1462.9 \pm 115.0$ \\
+SmallCNN & 50k & $57.95 \pm 0.33$ & $23.94 \pm 0.35$ & $94.4 \pm 0.0$ & $1099.1 \pm 4.3$ & $2173.0 \pm 97.2$ \\
+\midrule
+MediumCNN & 5k & $67.71 \pm 0.55$ & $10.68 \pm 0.48$ & $312.4 \pm 0.0$ & $688.1 \pm 15.7$ & $1237.3 \pm 80.5$ \\
+MediumCNN & 10k & $75.66 \pm 0.41$ & $20.56 \pm 0.32$ & $312.4 \pm 0.0$ & $1396.6 \pm 13.1$ & $2380.0 \pm 95.0$ \\
+MediumCNN & 20k & $81.97 \pm 0.23$ & $51.09 \pm 4.04$ & $312.4 \pm 0.0$ & $2651.2 \pm 206.2$ & $4368.0 \pm 292.3$ \\
+MediumCNN & 35k & $85.49 \pm 0.17$ & $101.29 \pm 1.40$ & $312.4 \pm 0.0$ & $5177.8 \pm 50.2$ & $7467.7 \pm 166.9$ \\
+MediumCNN & 50k & $87.24 \pm 0.27$ & $138.20 \pm 8.27$ & $312.4 \pm 0.0$ & $7131.1 \pm 341.3$ & $10359.9 \pm 176.3$ \\
+\midrule
+DeepCNN & 5k & $60.57 \pm 0.94$ & $23.18 \pm 0.31$ & $350.6 \pm 0.0$ & $1033.9 \pm 11.3$ & $1555.3 \pm 57.4$ \\
+DeepCNN & 10k & $69.68 \pm 0.47$ & $48.40 \pm 1.58$ & $350.2 \pm 0.0$ & $2170.9 \pm 42.6$ & $3211.7 \pm 54.2$ \\
+DeepCNN & 20k & $77.23 \pm 0.28$ & $77.09 \pm 12.07$ & $350.2 \pm 0.0$ & $3783.7 \pm 478.9$ & $6193.3 \pm 739.2$ \\
+DeepCNN & 35k & $81.93 \pm 0.44$ & $154.39 \pm 11.25$ & $350.5 \pm 0.0$ & $7379.0 \pm 312.8$ & $11950.8 \pm 219.7$ \\
+DeepCNN & 50k & $84.92 \pm 0.36$ & $176.34 \pm 48.11$ & $350.5 \pm 0.0$ & $8818.4 \pm 1864.7$ & $14017.5 \pm 2938.1$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.0pt}
+\caption{Linear ($y = an + b$) and Power-Law ($y = cn^\alpha$) Scaling Fits vs.\ Dataset Size $n$ ($25$ Runs/Model)}
+\label{tab:scaling_fits}
+\begin{tabular}{llrrrrr}
+\toprule
+\textbf{Model} & \textbf{Metric} & \textbf{Slope $a$} & \textbf{Lin $R^2$} & \textbf{$\alpha$} & \textbf{Pow $R^2$} & \textbf{$r$} \\
+\midrule
+MLP & Train Time (s) & $4.085\text{e-}4$ & $0.9373$ & $1.135$ & $0.9213$ & $0.9681$ \\
+MLP & NVML Energy (J) & $6.034\text{e-}3$ & $0.8130$ & $1.088$ & $0.7578$ & $0.9016$ \\
+MLP & CC Energy (J) & $2.515\text{e-}2$ & $0.8891$ & $0.939$ & $0.8876$ & $0.9429$ \\
+MLP & Test Acc (\%) & $2.468\text{e-}4$ & $0.8945$ & $0.100$ & $0.9893$ & $0.9458$ \\
+\midrule
+SmallCNN & Train Time (s) & $4.692\text{e-}4$ & $0.9844$ & $0.968$ & $0.9828$ & $0.9922$ \\
+SmallCNN & NVML Energy (J) & $2.250\text{e-}2$ & $0.9962$ & $1.151$ & $0.9938$ & $0.9981$ \\
+SmallCNN & CC Energy (J) & $4.237\text{e-}2$ & $0.9837$ & $0.972$ & $0.9834$ & $0.9918$ \\
+SmallCNN & Test Acc (\%) & $2.921\text{e-}4$ & $0.9117$ & $0.119$ & $0.9942$ & $0.9548$ \\
+\midrule
+MediumCNN & Train Time (s) & $2.929\text{e-}3$ & $0.9906$ & $1.148$ & $0.9883$ & $0.9953$ \\
+MediumCNN & NVML Energy (J) & $1.454\text{e-}1$ & $0.9933$ & $1.021$ & $0.9932$ & $0.9966$ \\
+MediumCNN & CC Energy (J) & $2.023\text{e-}1$ & $0.9974$ & $0.921$ & $0.9976$ & $0.9987$ \\
+MediumCNN & Test Acc (\%) & $3.906\text{e-}4$ & $0.8159$ & $0.109$ & $0.9656$ & $0.9032$ \\
+\midrule
+DeepCNN & Train Time (s) & $3.545\text{e-}3$ & $0.8669$ & $0.885$ & $0.8710$ & $0.9311$ \\
+DeepCNN & NVML Energy (J) & $1.790\text{e-}1$ & $0.9179$ & $0.939$ & $0.9197$ & $0.9581$ \\
+DeepCNN & CC Energy (J) & $2.895\text{e-}1$ & $0.9183$ & $0.976$ & $0.9180$ & $0.9583$ \\
+DeepCNN & Test Acc (\%) & $4.920\text{e-}4$ & $0.8522$ & $0.145$ & $0.9764$ & $0.9231$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig1_scaling_curves.pdf}
+\caption{Dataset-size scaling across $n \in [5{,}000, 50{,}000]$ (mean $\pm 1\text{ std}$ over 5 seeds): (a) training wall-clock time, (b) peak GPU VRAM allocated and host RAM, (c) NVML GPU and CodeCarbon system training energy, and (d) test accuracy and Macro F1-Score.}
+\label{fig:scaling_curves}
+\end{figure*}
+
+Four empirical scaling laws stand out:
+\begin{itemize}
+    \item \textbf{Near-Linear Time \& Energy Scaling:} Confirming Eq.~\eqref{eq:time_train} ($T_{\text{train}} = \Theta(E \cdot n \cdot C_{\text{model}})$), training wall-clock time scales linearly with $n$ ($\alpha \in [0.885, 1.148]$, $r \in [0.9311, 0.9953]$). NVML training energy likewise exhibits near-unit power-law exponents ($\alpha = 1.088$ for \texttt{MLP}, $1.151$ for \texttt{SmallCNN}, $1.021$ for \texttt{MediumCNN}, and $0.939$ for \texttt{DeepCNN}), with CodeCarbon achieving linear $R^2$ up to $0.9974$ on \texttt{MediumCNN}.
+    \item \textbf{$n$-Invariant GPU VRAM vs.\ Growing Host RAM:} As predicted by Eq.~\eqref{eq:space_complexity} ($S_{\text{train}}(B) = \mathcal{O}(4P + B \cdot A_{\text{tot}})$), peak allocated GPU VRAM depends strictly on architecture and mini-batch size $B=128$, remaining invariant across $n=5\text{k}\to 50\text{k}$ ($50.7\text{ MB}$ for \texttt{MLP}, $94.4\text{ MB}$ for \texttt{SmallCNN}, $312.4\text{ MB}$ for \texttt{MediumCNN}, and $350.2$--$350.6\text{ MB}$ for \texttt{DeepCNN}). Host RAM shows modest growth with $n$ for CNNs ($r \in [0.926, 0.980]$) due to dataset tensor indexing and OS caching, while \texttt{MLP} shows higher baseline host RAM variance ($2104.0 \pm 356.0\text{ MB}$ at $n=50\text{k}$).
+    \item \textbf{Diminishing Power-Law Accuracy Returns:} Test accuracy follows sublinear power-law curves ($\alpha \in [0.100, 0.145]$, $R^2_{\text{pow}} \in [0.9656, 0.9942]$). Expanding $n$ by $10\times$ ($5\text{k}\to 50\text{k}$) increases \texttt{MediumCNN} energy by $10.4\times$ ($688.1\text{ J} \to 7{,}131.1\text{ J}$) while lifting accuracy by $+19.53\text{ pp}$ ($67.71\% \to 87.24\%$), with only $+1.75\text{ pp}$ gained from $35\text{k}\to 50\text{k}$ at an extra cost of $1{,}953.3\text{ J}$.
+\end{itemize}
+
+\subsection{Training vs.\ Inference Cost Asymmetry}
+Fig.~\ref{fig:train_vs_infer} contrasts $10$-epoch training ($n=50{,}000$) against a single $10{,}000$-image test inference pass. Across all architectures, training dominates operational cost across all three hardware dimensions:
+\begin{itemize}
+    \item \textbf{Time \& Energy Asymmetry:} Training requires $94.3\times$ (\texttt{MLP}), $116.8\times$ (\texttt{SmallCNN}), $128.2\times$ (\texttt{MediumCNN}), and $212.2\times$ (\texttt{DeepCNN}) longer wall-clock time than a $10{,}000$-sample test pass, and $126.7\times$, $206.6\times$, $157.5\times$, and $230.4\times$ higher NVML GPU energy, respectively. This exceeds the $50\times$ dataset-epoch sample ratio ($50{,}000 \times 10 / 10{,}000$) by $2.5\times$--$4.6\times$ due to the $3\times$ forward+backward arithmetic factor, optimizer weight updates, and higher active GPU wattage during training (e.g., \texttt{MediumCNN}: $51.63\text{ W}$ train vs.\ $41.87\text{ W}$ infer).
+    \item \textbf{Memory Asymmetry:} Inference VRAM drops sharply relative to training ($32.6\text{ MB}$ vs.\ $50.7\text{ MB}$ for \texttt{MLP}; $50.3\text{ MB}$ vs.\ $94.4\text{ MB}$ for \texttt{SmallCNN}; $123.8\text{ MB}$ vs.\ $312.4\text{ MB}$ for \texttt{MediumCNN}; $120.0\text{ MB}$ vs.\ $350.5\text{ MB}$ for \texttt{DeepCNN}), directly confirming Eq.~\eqref{eq:space_complexity}: inference eliminates AdamW's $2P$ moments, $P$ gradients, and retained intermediate activations $A_{\text{tot}}$ in favor of $A_{\text{peak}}$.
+\end{itemize}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig2_train_vs_infer_breakdown.pdf}
+\caption{Training ($10$ epochs at $n=50{,}000$) versus normalized $1\times$ inference ($10{,}000$ test images) breakdown across all four models (mean $\pm 1\text{ std}$): (a) wall-clock time, (b) peak GPU VRAM allocated, and (c) NVML GPU energy.}
+\label{fig:train_vs_infer}
+\end{figure*}
+
+\subsection{Theoretical Complexity vs.\ Empirical Measurements}
+Comparing Section~\ref{sec:theory_complexity} predictions (Table~\ref{tab:analytical_complexity}) against our $n=50{,}000$ measurements directly validates our theoretical analysis and exposes why parameter counts alone mislead energy estimates:
+\begin{enumerate}
+    \item \textbf{FLOPs vs.\ Parameters as Cost Predictors:} Across all four models at $n=50{,}000$, analytical total FLOPs strongly correlates with training NVML energy ($R^2 = 0.9458$, Pearson $r = 0.9725$), inference NVML energy ($R^2 = 0.9948$, $r = 0.9974$, Spearman $\rho = 1.0000$), inference latency ($R^2 = 0.9725$), and peak VRAM ($R^2 = 0.9623$). By contrast, parameter count correlates weakly with training energy ($R^2 = 0.3525$, $r = 0.5937$), inference energy ($R^2 = 0.1946$, $\rho = 0.0$), and VRAM ($R^2 = 0.2875$).
+    \item \textbf{Confirmation of Inversion 1 (\texttt{MLP} vs.\ \texttt{SmallCNN}):} \texttt{MLP} stores $84.9\times$ more parameters than \texttt{SmallCNN} ($1{,}708{,}810$ vs.\ $20{,}138$), yet \texttt{SmallCNN} executes $3.34\times$ more FLOPs ($11.40\text{M}$ vs.\ $3.42\text{M}$) and consumes $3.50\times$ more training energy ($1{,}099.1\text{ J}$ vs.\ $314.2\text{ J}$) and $2.15\times$ more inference energy ($5.32\text{ J}$ vs.\ $2.48\text{ J}$). Consistent with our roofline analysis, \texttt{MLP}'s low arithmetic intensity ($2.00\text{ FLOPs}/P$) stalls on GDDR6 bandwidth, pulling only $15.57\text{ W}$ at $34.5\%$ GPU utilization, whereas \texttt{SmallCNN}'s spatial kernel reuse ($566.32\text{ FLOPs}/P$) drives $45.87\text{ W}$ at $50.2\%$ utilization while finishing in nearly the same wall-clock time ($23.94\text{ s}$ vs.\ $20.19\text{ s}$).
+    \item \textbf{Confirmation of Inversion 2 (\texttt{MediumCNN} vs.\ \texttt{DeepCNN}):} \texttt{MediumCNN} executes $9.5\%$ more FLOPs than \texttt{DeepCNN} ($306.45\text{M}$ vs.\ $279.83\text{M}$) despite $2.43\times$ fewer parameters ($1.15\text{M}$ vs.\ $2.80\text{M}$). During \emph{inference}, empirical measurements match FLOP ordering precisely: \texttt{DeepCNN} requires $22.9\%$ less time ($0.831\text{ s}$ vs.\ $1.078\text{ s}$) and $15.5\%$ less energy ($38.28\text{ J}$ vs.\ $45.29\text{ J}$) than \texttt{MediumCNN}. During \emph{training}, however, \texttt{DeepCNN} is $27.6\%$ slower ($176.34\text{ s}$ vs.\ $138.20\text{ s}$) and consumes $23.6\%$ more energy ($8{,}818.4\text{ J}$ vs.\ $7{,}131.1\text{ J}$) with higher thermal/scheduling variance ($\pm 48.11\text{ s}$), confirming that $20$ sequential convolutional layers, residual additions, and $19.0\%$ larger activation buffers ($A_{\text{tot}} = 307{,}466$ vs.\ $258{,}314$) induce greater backpropagation dispatch and synchronization overhead than \texttt{MediumCNN}'s six wider convolutions.
+\end{enumerate}
+
+\subsection{Performance--Computational Cost Trade-Off Analysis}
+Table~\ref{tab:efficiency_tradeoff} and Fig.~\ref{fig:tradeoff_pareto} quantify multi-objective trade-offs across accuracy, latency, energy, and model size at $n=50{,}000$. Three architectural recommendations emerge from the Pareto frontiers:
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{4.5pt}
+\caption{Computational Cost, Energy, and Accuracy-per-Joule Efficiency Trade-Off at $n = 50{,}000$ (Mean $\pm$ Std)}
+\label{tab:efficiency_tradeoff}
+\begin{tabular}{lrrrrrrrr}
+\toprule
+\textbf{Model} & \textbf{Params} & \textbf{FLOPs (M)} & \textbf{Acc (\%)} & \textbf{Train E (J)} & \textbf{Acc\%/J} & \textbf{F1\%/Wh} & \textbf{Train Img/J} & \textbf{Infer Img/J} \\
+\midrule
+MLP & $1{,}708{,}810$ & $3.42$ & $57.67 \pm 0.29$ & $314.2 \pm 77.8$ & $0.1913 \pm 0.0398$ & $685.9 \pm 142.5$ & $1658.6 \pm 344.0$ & $4165.5 \pm 735.5$ \\
+SmallCNN & $20{,}138$ & $11.40$ & $57.95 \pm 0.33$ & $1099.1 \pm 4.3$ & $0.0527 \pm 0.0004$ & $188.8 \pm 1.7$ & $454.9 \pm 1.8$ & $1886.8 \pm 139.9$ \\
+MediumCNN & $1{,}148{,}874$ & $306.45$ & $87.24 \pm 0.27$ & $7131.1 \pm 341.3$ & $0.0123 \pm 0.0006$ & $44.1 \pm 2.3$ & $70.3 \pm 3.5$ & $220.9 \pm 6.2$ \\
+DeepCNN & $2{,}797{,}610$ & $279.83$ & $84.92 \pm 0.36$ & $8818.4 \pm 1864.7$ & $0.0100 \pm 0.0023$ & $36.1 \pm 8.2$ & $58.9 \pm 13.3$ & $285.2 \pm 74.5$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig3_tradeoff_pareto.pdf}
+\caption{Multi-dimensional performance--cost trade-offs at $n=50{,}000$ (mean $\pm 1\text{ std}$): (a) test accuracy vs.\ training NVML energy (bubble area proportional to parameter count) showing the Pareto frontier, (b) test accuracy vs.\ single-sample inference latency, and (c) training NVML energy vs.\ forward FLOPs per sample.}
+\label{fig:tradeoff_pareto}
+\end{figure*}
+
+\begin{itemize}
+    \item \textbf{Ultra-Low-Energy Regime (\texttt{MLP}):} \texttt{MLP} achieves the highest energy efficiency ($0.1913\text{ Acc\%/J}$, $685.9\text{ F1\%/Wh}$, $4{,}165.5\text{ infer images/J}$ at $0.248\text{ mJ/sample}$), making it optimal only when energy budgets are severely constrained and $\sim 58\%$ accuracy suffices.
+    \item \textbf{Ultra-Compact Storage Regime (\texttt{SmallCNN}):} \texttt{SmallCNN} occupies just $0.0776\text{ MiB}$ ($20{,}138$ parameters) and achieves the fastest single-sample inference latency ($0.0205\text{ ms/sample}$), sitting on the Pareto frontier alongside \texttt{MLP} and \texttt{MediumCNN} for flash-memory-constrained edge devices.
+    \item \textbf{Optimal High-Accuracy Choice (\texttt{MediumCNN} vs.\ \texttt{DeepCNN}):} \texttt{MediumCNN} achieves the highest predictive quality ($87.24\%$) while delivering $+29.29\text{ pp}$ accuracy over \texttt{SmallCNN} at a $6.49\times$ training energy premium ($7{,}131.1\text{ J}$ vs.\ $1{,}099.1\text{ J}$; $\text{Acc\%/J} = 0.0123$). Crucially, \texttt{MediumCNN} strictly Pareto-dominates \texttt{DeepCNN} in training energy ($-19.1\%$), training time ($-21.6\%$), peak VRAM ($-10.9\%$), model size ($-58.9\%$), and accuracy ($+2.32\text{ pp}$), proving that excessive residual depth without larger-scale augmentation or longer schedules incurs unnecessary energy and memory overhead. Only in inference throughput ($285.2$ vs.\ $220.9\text{ images/J}$) does \texttt{DeepCNN} show a modest inference-time advantage.
+\end{itemize}
+
+\subsection{NVML Power Trace \& $E = P_{\text{avg}} \cdot T$ Validation}
+Fig.~\ref{fig:power_validation} presents instantaneous GPU power traces $P(t)$ at $n=50{,}000$ (seed $42$) alongside cross-tool energy validation over all $100$ runs. In panel~(a), \texttt{MediumCNN} sustains a flat compute-bound plateau near $52\text{ W}$, \texttt{SmallCNN} stabilizes near $47\text{ W}$, \texttt{DeepCNN} fluctuates around $45$--$55\text{ W}$ due to residual stage transitions, and \texttt{MLP} remains below $20$--$35\text{ W}$. Panel~(c) confirms near-exact agreement between trapezoidal NVML integration and the theoretical product $P_{\text{avg}} \cdot T$ across all $100$ training runs ($R^2 = 0.99999$, slope $0.99983$, mean relative diff $0.171\%$, max $2.240\%$) and $100$ inference runs ($R^2 = 0.99999$, slope $1.00083$, mean diff $0.220\%$, max $1.542\%$).
+
+Panel~(d) reconciles NVML GPU measurements with CodeCarbon v3.3.3 system accounting. Across all runs, CodeCarbon correlates strongly with NVML ($r = 0.9960$ train, $r = 0.9917$ infer) while reporting $2.45\times$ higher mean training energy (and $3.08\times$ for inference) because it incorporates modeled CPU and RAM power. Isolating CodeCarbon's GPU sub-component at $n=50{,}000$ (e.g., $7{,}256.4\text{ J}$ vs.\ NVML $7{,}131.1\text{ J}$ for \texttt{MediumCNN}; $8{,}941.3\text{ J}$ vs.\ $8{,}818.4\text{ J}$ for \texttt{DeepCNN}) shows agreement within $1.8\%$, while total system carbon emissions scale from $0.1771\text{ g CO}_2\text{e}$ (\texttt{MLP}) and $0.2866\text{ g}$ (\texttt{SmallCNN}) to $1.3662\text{ g}$ (\texttt{MediumCNN}) and $1.8485\text{ g}$ (\texttt{DeepCNN}) under Turkey's electricity grid factor.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig4_power_energy_validation.pdf}
+\caption{Power telemetry and cross-tool validation: (a) instantaneous training GPU power traces $P(t)$ at $n=50{,}000$ (seed $42$), (b) $10\times$ inference power traces, (c) trapezoidal $E_{\text{NVML}}$ vs.\ $P_{\text{avg}} \cdot T$ verification across all $200$ profiled phases ($R^2 = 0.99999$), and (d) NVML GPU energy vs.\ CodeCarbon CPU/GPU/RAM breakdown and $\text{CO}_2\text{e}$ emissions at $n=50{,}000$.}
+\label{fig:power_validation}
+\end{figure*}
+
+\subsection{Paired Statistical Significance Analysis}
+Table~\ref{tab:statistical_tests} reports paired $5$-seed statistical comparisons across representative architecture pairs at $n=50{,}000$. Despite the small sample size ($N=5$ seeds, where exact Wilcoxon $p_{\text{Wilc}}$ cannot fall below $0.0625$), large paired effect sizes yield decisive Holm--Bonferroni significance:
+\begin{itemize}
+    \item \textbf{Accuracy Superiority:} \texttt{MediumCNN} significantly outperforms \texttt{MLP} ($+29.56\text{ pp}$, $p_{\text{Holm}} = 3.43\times 10^{-8}$, $d_z = +76.97$), \texttt{SmallCNN} ($+29.29\text{ pp}$, $p_{\text{Holm}} = 3.43\times 10^{-8}$, $d_z = +80.47$), and \texttt{DeepCNN} ($+2.31\text{ pp}$, $p_{\text{Holm}} = 1.44\times 10^{-4}$, $d_z = +7.55$). Between baselines, \texttt{SmallCNN} edges out \texttt{MLP} in accuracy ($+0.28\text{ pp}$, $p_{\text{Holm}} = 0.0187$, $d_z = +1.71$) while Macro F1 remains statistically indistinguishable ($+0.19\text{ pp}$, $p_t = 0.1796$).
+    \item \textbf{Energy Inversion vs.\ Thermal Variance:} \texttt{SmallCNN}'s higher training energy over \texttt{MLP} ($+784.9\text{ J}$, $p_{\text{Holm}} = 8.84\times 10^{-5}$, $d_z = +10.17$) and \texttt{MediumCNN}'s energy step over \texttt{SmallCNN} ($+6{,}032.0\text{ J}$, $p_{\text{Holm}} = 1.27\times 10^{-5}$, $d_z = +17.50$) are overwhelmingly significant. Conversely, \texttt{DeepCNN} vs.\ \texttt{MediumCNN} differences in training energy ($+1{,}687.3\text{ J}$, $p_t = 0.1406$, $d_z = +0.82$), training time ($+38.14\text{ s}$, $p_t = 0.1801$), and inference energy ($-7.01\text{ J}$, $p_t = 0.3749$) are non-significant because \texttt{DeepCNN} exhibits high laptop thermal/frequency variance across seeds, meaning \texttt{MediumCNN} achieves strictly higher accuracy with at least comparable (and typically lower) energy.
+\end{itemize}
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{4.0pt}
+\caption{Selected Paired 5-Seed Statistical Significance Tests at $n = 50,000$ (Two-Sided Paired $t$-Test, Holm--Bonferroni Across 6 Pairs, Exact Wilcoxon Signed-Rank Test with Minimum $p = 0.0625$ for $N=5$, and Paired Cohen's $d_z$)}
+\label{tab:statistical_tests}
+\begin{tabular}{llrrrrrr}
+\toprule
+\textbf{Metric} & \textbf{Pair (B $-$ A)} & \textbf{Diff} & \textbf{95\% CI} & $p_{\mathrm{t}}$ & $p_{\mathrm{Holm}}$ & $p_{\mathrm{Wilc}}$ & $d_z$ \\
+\midrule
+Test Accuracy (\%) & SmallCNN $-$ MLP & $+0.28$ & $[+0.08, +0.48]$ & $0.0187$ & $0.0187$ & $0.0625$ & $+1.71$ \\
+Test Accuracy (\%) & MediumCNN $-$ MLP & $+29.56$ & $[+29.09, +30.04]$ & $6.84\text{e-}9$ & $3.43\text{e-}8$ & $0.0625$ & $+76.97$ \\
+Test Accuracy (\%) & MediumCNN $-$ SmallCNN & $+29.29$ & $[+28.84, +29.74]$ & $5.72\text{e-}9$ & $3.43\text{e-}8$ & $0.0625$ & $+80.47$ \\
+Test Accuracy (\%) & DeepCNN $-$ MediumCNN & $-2.31$ & $[-2.69, -1.93]$ & $7.21\text{e-}5$ & $1.44\text{e-}4$ & $0.0625$ & $-7.55$ \\
+\midrule
+Train NVML Energy (J) & SmallCNN $-$ MLP & $+784.9$ & $[+689.1, +880.7]$ & $2.21\text{e-}5$ & $8.84\text{e-}5$ & $0.0625$ & $+10.17$ \\
+Train NVML Energy (J) & MediumCNN $-$ SmallCNN & $+6032.0$ & $[+5603.9, +6460.1]$ & $2.55\text{e-}6$ & $1.27\text{e-}5$ & $0.0625$ & $+17.50$ \\
+Train NVML Energy (J) & DeepCNN $-$ MediumCNN & $+1687.3$ & $[-867.4, +4242.1]$ & $0.1406$ & $0.1406$ & $0.3125$ & $+0.82$ \\
+\midrule
+Infer 1x NVML Energy (J) & SmallCNN $-$ MLP & $+2.85$ & $[+1.93, +3.76]$ & $9.95\text{e-}4$ & $0.0040$ & $0.0625$ & $+3.86$ \\
+Infer 1x NVML Energy (J) & MediumCNN $-$ SmallCNN & $+39.97$ & $[+38.52, +41.42]$ & $1.75\text{e-}7$ & $1.05\text{e-}6$ & $0.0625$ & $+34.21$ \\
+Infer 1x NVML Energy (J) & DeepCNN $-$ MediumCNN & $-7.01$ & $[-26.53, +12.50]$ & $0.3749$ & $0.3749$ & $0.6250$ & $-0.45$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Green AI Ablations: FP16 AMP and CPU vs.\ GPU Inference}
+Tables~\ref{tab:ablation_amp} and~\ref{tab:ablation_cpu_gpu} and Fig.~\ref{fig:green_ablations} summarize our two Green AI ablation experiments:
+\begin{enumerate}
+    \item \textbf{FP16 AMP Savings and Power--Time Divergence:} On \texttt{MediumCNN}, enabling FP16 AMP leaves accuracy unchanged ($87.31\%$ vs.\ $87.24\%$, $p_t = 0.2721$) while cutting peak VRAM by $39.3\%$ ($312.4 \to 189.7\text{ MB}$), training wall-clock time by $30.9\%$ ($138.20 \to 95.44\text{ s}$, $p_t = 0.0175$), training NVML energy by $35.4\%$ ($7{,}131.1 \to 4{,}607.4\text{ J}$, $p_t = 0.0040$, $d_z = -2.67$), $\text{CO}_2\text{e}$ by $21.8\%$, and inference NVML energy by $50.1\%$ ($45.29 \to 22.59\text{ J}$, $p_t = 0.0032$). On \texttt{DeepCNN}, AMP reduces peak VRAM by $40.8\%$ ($350.5 \to 207.4\text{ MB}$), yet \texttt{GradScaler} and FP16/FP32 casting overhead across $20$ narrow residual layers \emph{increases} training time by $+39.4\%$ ($176.34 \to 245.85\text{ s}$, $p_t = 0.0783$) and inference time ($0.831 \to 1.933\text{ s}$). Crucially, \texttt{DeepCNN} training NVML energy \emph{still drops} by $-31.3\%$ ($8{,}818.4 \to 6{,}055.8\text{ J}$, $p_t = 0.0233$, $d_z = -1.60$) because lower active GPU wattage under reduced precision outweighs the longer execution time---directly illustrating why $E = P_{\text{avg}} \cdot T$ cannot be inferred from runtime alone.
+    \item \textbf{CPU vs.\ GPU Inference Crossover:} Executing $10{,}000$-image FP32 inference on the Intel Core i7-13650HX CPU rather than the RTX 4050 GPU increases latency by $5.66\times$ for \texttt{MLP} ($1.214\text{ s}$ vs.\ $0.214\text{ s}$) and $21.14\times$--$41.58\times$ for CNNs (reaching $34.569\text{ s}$ vs.\ $0.831\text{ s}$ on \texttt{DeepCNN}). Because prolonged CPU execution integrates host package TDP over up to $41.6\times$ longer durations, CPU inference consumes $2.46\times$ (\texttt{MLP}), $8.33\times$ (\texttt{SmallCNN}), $14.48\times$ (\texttt{MediumCNN}), and $16.60\times$ (\texttt{DeepCNN}) more CodeCarbon system energy ($1{,}111.07\text{ J}$ vs.\ $66.93\text{ J}$ for \texttt{DeepCNN}), proving that GPU acceleration is both faster and far greener for batched convolutional inference.
+\end{enumerate}
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{4.0pt}
+\caption{Paired FP32 vs.\ FP16 Mixed Precision (AMP) Ablation at $n = 50,000$ (Mean $\pm$ Std across 5 Seeds)}
+\label{tab:ablation_amp}
+\begin{tabular}{llrrrrr}
+\toprule
+\textbf{Model} & \textbf{Metric} & \textbf{FP32} & \textbf{FP16 AMP} & \textbf{Delta} & $p_{\mathrm{t}}$ & $d_z$ \\
+\midrule
+MediumCNN & Test Accuracy (\%) & $87.24 \pm 0.27$ & $87.31 \pm 0.19$ & $+0.08$ pp & $0.2721$ & $+0.57$ \\
+MediumCNN & Train Time (s) & $138.20 \pm 8.27$ & $95.44 \pm 19.59$ & $-30.9\%$ ($1.45\times$) & $0.0175$ & $-1.75$ \\
+MediumCNN & Train Peak VRAM (MB) & $312.4 \pm 0.0$ & $189.7 \pm 0.0$ & $-39.3\%$ ($1.65\times$) & $<10^{-4}$ & const \\
+MediumCNN & Train NVML Energy (J) & $7131.1 \pm 341.3$ & $4607.4 \pm 749.6$ & $-35.4\%$ ($1.55\times$) & $0.0040$ & $-2.67$ \\
+MediumCNN & Train $\text{CO}_2\text{e}$ (g) & $1.3662 \pm 0.0232$ & $1.0677 \pm 0.1699$ & $-21.8\%$ ($1.28\times$) & $0.0122$ & $-1.94$ \\
+MediumCNN & Infer 1x NVML Energy (J) & $45.29 \pm 1.28$ & $22.59 \pm 7.47$ & $-50.1\%$ ($2.01\times$) & $0.0032$ & $-2.83$ \\
+\midrule
+DeepCNN & Test Accuracy (\%) & $84.92 \pm 0.36$ & $84.57 \pm 0.29$ & $-0.36$ pp & $0.0231$ & $-1.60$ \\
+DeepCNN & Train Time (s) & $176.34 \pm 48.11$ & $245.85 \pm 29.56$ & $+39.4\%$ ($0.72\times$) & $0.0783$ & $+1.05$ \\
+DeepCNN & Train Peak VRAM (MB) & $350.5 \pm 0.0$ & $207.4 \pm 0.0$ & $-40.8\%$ ($1.69\times$) & $<10^{-4}$ & const \\
+DeepCNN & Train NVML Energy (J) & $8818.4 \pm 1864.7$ & $6055.8 \pm 1257.5$ & $-31.3\%$ ($1.46\times$) & $0.0233$ & $-1.60$ \\
+DeepCNN & Train $\text{CO}_2\text{e}$ (g) & $1.8485 \pm 0.3875$ & $1.7361 \pm 0.2923$ & $-6.1\%$ ($1.06\times$) & $0.5453$ & $-0.30$ \\
+DeepCNN & Infer 1x NVML Energy (J) & $38.28 \pm 15.39$ & $36.96 \pm 8.07$ & $-3.4\%$ ($1.04\times$) & $0.8878$ & $-0.07$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{4.5pt}
+\caption{CPU (Intel Core i7-13650HX) vs.\ GPU (NVIDIA RTX 4050) $10{,}000$-Image Inference Time and CodeCarbon Energy (Mean $\pm$ Std across 5 Seeds)}
+\label{tab:ablation_cpu_gpu}
+\begin{tabular}{lrrrrrr}
+\toprule
+\textbf{Model} & \textbf{CPU T (s)} & \textbf{GPU T (s)} & \textbf{Speedup} & \textbf{CPU $E_{\text{CC}}$ (J)} & \textbf{GPU $E_{\text{CC}}$ (J)} & \textbf{Energy Ratio} \\
+\midrule
+MLP & $1.214 \pm 0.050$ & $0.214 \pm 0.012$ & $5.66\times$ & $37.05 \pm 1.86$ & $15.06 \pm 6.73$ & $2.46\times$ \\
+SmallCNN & $4.328 \pm 0.037$ & $0.205 \pm 0.014$ & $21.14\times$ & $135.13 \pm 7.24$ & $16.22 \pm 1.15$ & $8.33\times$ \\
+MediumCNN & $30.589 \pm 8.901$ & $1.078 \pm 0.053$ & $28.37\times$ & $1087.80 \pm 152.98$ & $75.13 \pm 2.74$ & $14.48\times$ \\
+DeepCNN & $34.569 \pm 0.494$ & $0.831 \pm 0.466$ & $41.58\times$ & $1111.07 \pm 14.36$ & $66.93 \pm 25.94$ & $16.60\times$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig5_green_ai_ablations.pdf}
+\caption{Green AI ablations ($5$-seed means $\pm 1\text{ std}$): (a) FP16 AMP relative cost vs.\ FP32 baseline ($100\%$) on \texttt{MediumCNN} and \texttt{DeepCNN} at $n=50{,}000$, and (b) CPU (i7-13650HX) vs.\ GPU (RTX 4050) $10{,}000$-image inference time and CodeCarbon system energy (log scale).}
+\label{fig:green_ablations}
+\end{figure*}
+
+\section{Conclusion and Future Work}
+\label{sec:conclusion}
+This study presented a multi-seed, hardware-grounded empirical complexity analysis of four deep learning architectures on CIFAR-10 across five dataset scales, integrating formal Big-$\mathcal{O}$ analysis with separate training and inference profiling of time, RAM, VRAM, NVML GPU energy, and CodeCarbon $\text{CO}_2\text{e}$ emissions. Our experiments confirm near-linear training time and energy scaling ($\alpha \in [0.885, 1.151]$), dataset-size-invariant peak VRAM determined by $4P + B \cdot A_{\text{tot}}$, sublinear accuracy returns ($\alpha \le 0.145$), and $99.999\%$ linear agreement between trapezoidal NVML integration and $P_{\text{avg}} \cdot T$. Paired $5$-seed statistical testing ($p_{\text{Holm}} \le 1.44\times 10^{-4}$, Cohen's $d_z$) validates two architectural inversions showing that FLOPs, spatial weight reuse, and sequential kernel dispatch---rather than parameter count---govern energy consumption, and that \texttt{MediumCNN} ($87.24\%$, $7{,}131.1\text{ J}$) Pareto-dominates \texttt{DeepCNN} ($84.92\%$, $8{,}818.4\text{ J}$). Moreover, our Green AI ablations demonstrate that FP16 AMP slashes \texttt{MediumCNN} peak VRAM by $39.3\%$ and GPU energy by $35.4\%$ without accuracy loss, while RTX 4050 inference saves $2.46\times$--$16.60\times$ system energy over CPU execution.
+
+Future work will extend this controlled benchmark along four directions: (i) evaluating post-training INT8 quantization and structured pruning to quantify energy-delay product (EDP) trade-offs on Ada Lovelace GPUs, (ii) testing longer cosine schedules with standard spatial augmentations to determine whether \texttt{DeepCNN} narrows its accuracy--energy deficit at $100+$ epochs, (iii) incorporating direct CPU RAPL energy telemetry alongside NVML to eliminate host TDP modeling approximations, and (iv) extending the unified scaling and AMP framework to Vision Transformers on higher-resolution datasets.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

@@ -1,0 +1,14 @@
+\begin{table*}[t]
+\centering
+\caption{Computational Cost, Energy, and Accuracy-per-Joule Efficiency Trade-Off at $n = 50,000$ (Mean $\pm$ Std)}
+\label{tab:efficiency_tradeoff}
+\begin{tabular}{lrrrrrrrr}
+\hline
+\textbf{Model} & \textbf{Params} & \textbf{FLOPs (M)} & \textbf{Acc (\%)} & \textbf{Train E (J)} & \textbf{Acc\%/J} & \textbf{F1\%/Wh} & \textbf{Train Img/J} & \textbf{Infer Img/J} \\
+\hline
+MLP & 1,708,810 & 3.42 & $57.67 \pm 0.29$ & $314.2 \pm 77.8$ & $0.1913 \pm 0.0398$ & $685.9 \pm 142.5$ & $1658.6 \pm 344.0$ & $4165.5 \pm 735.5$ \\
+SmallCNN & 20,138 & 11.40 & $57.95 \pm 0.33$ & $1099.1 \pm 4.3$ & $0.0527 \pm 0.0004$ & $188.8 \pm 1.7$ & $454.9 \pm 1.8$ & $1886.8 \pm 139.9$ \\
+MediumCNN & 1,148,874 & 306.45 & $87.24 \pm 0.27$ & $7131.1 \pm 341.3$ & $0.0123 \pm 0.0006$ & $44.1 \pm 2.3$ & $70.3 \pm 3.5$ & $220.9 \pm 6.2$ \\
+DeepCNN & 2,797,610 & 279.83 & $84.92 \pm 0.36$ & $8818.4 \pm 1864.7$ & $0.0100 \pm 0.0023$ & $36.1 \pm 8.2$ & $58.9 \pm 13.3$ & $285.2 \pm 74.5$ \\
+\hline
+\end{table*}

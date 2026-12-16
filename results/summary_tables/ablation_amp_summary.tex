@@ -1,0 +1,26 @@
+\begin{table*}[t]
+\centering
+\caption{Paired FP32 vs.\ FP16 Mixed Precision (AMP) Ablation Summary at $n = 50,000$ (Mean $\pm$ Std across 5 Seeds)}
+\label{tab:ablation_amp}
+\begin{tabular}{lrrrrrr}
+\hline
+\textbf{Model} & \textbf{Metric} & \textbf{FP32} & \textbf{FP16 AMP} & \textbf{Delta} & $p_{\mathrm{t}}$ & $d_z$ \\
+\hline
+MediumCNN & Test Accuracy (\%) & $87.24 \pm 0.27$ & $87.31 \pm 0.19$ & $+0.08$ pp & $0.2721$ & $+0.57$ \\
+MediumCNN & Macro F1 (\%) & $87.23 \pm 0.26$ & $87.31 \pm 0.17$ & $+0.08$ pp & $0.2744$ & $+0.57$ \\
+MediumCNN & Train Time (s) & $138.20 \pm 8.27$ & $95.44 \pm 19.59$ & $-30.9\%$ ($1.45\times$) & $0.0175$ & $-1.75$ \\
+MediumCNN & Train Peak VRAM (MB) & $312.4 \pm 0.0$ & $189.7 \pm 0.0$ & $-39.3\%$ ($1.65\times$) & $0.0000e+00$ & const \\
+MediumCNN & Train NVML Energy (J) & $7131.1 \pm 341.3$ & $4607.4 \pm 749.6$ & $-35.4\%$ ($1.55\times$) & $0.0040$ & $-2.67$ \\
+MediumCNN & Train CodeCarbon CO2eq (g) & $1.3662 \pm 0.0232$ & $1.0677 \pm 0.1699$ & $-21.8\%$ ($1.28\times$) & $0.0122$ & $-1.94$ \\
+MediumCNN & Infer 1x Time (s) & $1.078 \pm 0.053$ & $0.673 \pm 0.327$ & $-37.6\%$ ($1.60\times$) & $0.0533$ & $-1.21$ \\
+MediumCNN & Infer 1x NVML Energy (J) & $45.29 \pm 1.28$ & $22.59 \pm 7.47$ & $-50.1\%$ ($2.01\times$) & $0.0032$ & $-2.83$ \\
+DeepCNN & Test Accuracy (\%) & $84.92 \pm 0.36$ & $84.57 \pm 0.29$ & $-0.36$ pp & $0.0231$ & $-1.60$ \\
+DeepCNN & Macro F1 (\%) & $84.92 \pm 0.37$ & $84.56 \pm 0.28$ & $-0.36$ pp & $0.0247$ & $-1.57$ \\
+DeepCNN & Train Time (s) & $176.34 \pm 48.11$ & $245.85 \pm 29.56$ & $+39.4\%$ ($0.72\times$) & $0.0783$ & $+1.05$ \\
+DeepCNN & Train Peak VRAM (MB) & $350.5 \pm 0.0$ & $207.4 \pm 0.0$ & $-40.8\%$ ($1.69\times$) & $0.0000e+00$ & const \\
+DeepCNN & Train NVML Energy (J) & $8818.4 \pm 1864.7$ & $6055.8 \pm 1257.5$ & $-31.3\%$ ($1.46\times$) & $0.0233$ & $-1.60$ \\
+DeepCNN & Train CodeCarbon CO2eq (g) & $1.8485 \pm 0.3875$ & $1.7361 \pm 0.2923$ & $-6.1\%$ ($1.06\times$) & $0.5453$ & $-0.30$ \\
+DeepCNN & Infer 1x Time (s) & $0.831 \pm 0.466$ & $1.933 \pm 0.195$ & $+132.5\%$ ($0.43\times$) & $0.0054$ & $+2.46$ \\
+DeepCNN & Infer 1x NVML Energy (J) & $38.28 \pm 15.39$ & $36.96 \pm 8.07$ & $-3.4\%$ ($1.04\times$) & $0.8878$ & $-0.07$ \\
+\hline
+\end{table*}

@@ -1,0 +1,32 @@
+CSE303_BYM303_MEK351_2026_2027_AI_Algoritmalari_Proje_Foyu_TR.pdf
+/Literature Review
+
+# Virtual environment & Python cache
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# Datasets & CodeCarbon temp outputs
+data/
+emissions*.csv
+
+# Internal / temporary / non-GitHub files
+results/dry_run.csv
+results/power_traces/dry_run/
+docs/audit/
+submission/
+paper/preview_pages/
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.bbl
+paper/*.blg
+paper/*.toc
+paper/*.synctex.gz
+~$*.docx
+.DS_Store
+Thumbs.db
+

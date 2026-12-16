@@ -1,0 +1,14 @@
+\begin{table*}[t]
+\centering
+\caption{CPU (Intel Core i7-13650HX) vs.\ GPU (NVIDIA RTX 4050) 10{,}000-Image Inference Time and CodeCarbon Energy Comparison (Mean $\pm$ Std across 5 Seeds)}
+\label{tab:ablation_cpu_gpu}
+\begin{tabular}{lrrrrrr}
+\hline
+\textbf{Model} & \textbf{CPU T (s)} & \textbf{GPU T (s)} & \textbf{Speedup} & \textbf{CPU E\_CC (J)} & \textbf{GPU E\_CC (J)} & \textbf{E Ratio} \\
+\hline
+MLP & $1.214 \pm 0.050$ & $0.214 \pm 0.012$ & $5.66\times$ & $37.05 \pm 1.86$ & $15.06 \pm 6.73$ & $2.46\times$ \\
+SmallCNN & $4.328 \pm 0.037$ & $0.205 \pm 0.014$ & $21.14\times$ & $135.13 \pm 7.24$ & $16.22 \pm 1.15$ & $8.33\times$ \\
+MediumCNN & $30.589 \pm 8.901$ & $1.078 \pm 0.053$ & $28.37\times$ & $1087.80 \pm 152.98$ & $75.13 \pm 2.74$ & $14.48\times$ \\
+DeepCNN & $34.569 \pm 0.494$ & $0.831 \pm 0.466$ & $41.58\times$ & $1111.07 \pm 14.36$ & $66.93 \pm 25.94$ & $16.60\times$ \\
+\hline
+\end{table*}
