@@ -1,7 +1,7 @@
 \section{Theoretical Background and Complexity Analysis}
 \label{sec:theory_complexity}
 
-To establish falsifiable expectations prior to empirical benchmarking, we formalize the asymptotic time complexity, analytical operation counts (MACs and FLOPs), parameter and activation memory space complexity, and the physical energy model connecting algorithmic structure to GPU hardware execution.
+Before looking at the measurements, this section derives the asymptotic time bounds, analytical MAC/FLOP counts, parameter and activation memory footprints, and the GPU energy model for all four architectures.
 
 \subsection{Benchmark Architectures and Layer Dimensions}
 All four models operate on normalized CIFAR-10~\cite{krizhevsky2009learning} RGB tensors of shape $(B, 3, 32, 32)$ and output logits over $C = 10$ classes, where $B$ denotes the mini-batch size:
@@ -34,7 +34,7 @@ During backpropagation, computing input gradients $\nabla_x \mathcal{L}$ and par
     T_{\text{train}}(n, E) = \Theta\!\left(E \cdot n \cdot C_{\text{model}}\right) = \mathcal{O}\!\left(E \cdot n \cdot \left(\sum_{\ell \in \mathcal{L}_{\text{conv}}} H_{\ell} W_{\ell} C_{\text{in},\ell} C_{\text{out},\ell} K_\ell^2 + \sum_{\ell \in \mathcal{L}_{\text{lin}}} d_{\text{in},\ell} d_{\text{out},\ell}\right)\right).
     \label{eq:time_train}
 \end{equation}
-Conversely, a single forward evaluation pass over $N_{\text{test}}$ test images incurs time complexity $\mathcal{O}(N_{\text{test}} \cdot C_{\text{model}})$ independent of the training subset size $n$, with $3\times$ lower per-sample arithmetic cost than a training pass and no optimizer update overhead.
+By contrast, a single forward pass over $N_{\text{test}}$ test images takes $\mathcal{O}(N_{\text{test}} \cdot C_{\text{model}})$ time, independent of training subset size $n$, with about $3\times$ fewer operations per sample and no optimizer update step.
 
 \begin{table*}[t]
 \centering
@@ -52,11 +52,9 @@ DeepCNN (ResNetCIFAR) & $2{,}797{,}610$ & $10.6905$ & $139{,}299{,}328$ & $139{,
 \end{tabular}
 \end{table*}
 
-Table~\ref{tab:analytical_complexity} lists the exact analytical counts derived directly from our model definitions (matching the forward-hook profiler). Two structural inversions stand out:
-\begin{itemize}
-    \item \textbf{MLP vs.\ SmallCNN:} Although \texttt{MLP} stores $84.9\times$ more parameters than \texttt{SmallCNN} ($1.71\text{M}$ vs.\ $20.1\text{k}$), each weight in a dense layer is applied exactly once per image ($\text{FLOPs}/P = 2.00$). In contrast, \texttt{SmallCNN} reuses each $3\times 3$ kernel across $32\times 32 = 1{,}024$ and $16\times 16 = 256$ spatial positions, reaching $566.32\text{ FLOPs}/P$ and $3.34\times$ higher total FLOPs than \texttt{MLP} ($11.40\text{M}$ vs.\ $3.42\text{M}$).
-    \item \textbf{MediumCNN vs.\ DeepCNN:} Even though \texttt{DeepCNN} has $2.43\times$ more parameters than \texttt{MediumCNN} ($2.80\text{M}$ vs.\ $1.15\text{M}$), \texttt{MediumCNN} performs $9.5\%$ \emph{more} FLOPs ($306.45\text{M}$ vs.\ $279.83\text{M}$). This arises from Eq.~\eqref{eq:mac_conv}: \texttt{MediumCNN} widens channels immediately to $64$ at full $32\times 32$ resolution and $128$ at $16\times 16$ resolution across two layers per block, whereas \texttt{DeepCNN} keeps Stage~1 at $32$ channels on $32\times 32$ feature maps before expanding to $256$ channels only at $4\times 4$ resolution.
-\end{itemize}
+Table~\ref{tab:analytical_complexity} lists the exact analytical counts derived from our model definitions and verified with the forward-hook profiler. Two inversions between parameter count and FLOPs are clear from these numbers. First, \texttt{MLP} stores $84.9\times$ more parameters than \texttt{SmallCNN} ($1.71\text{M}$ vs.\ $20.1\text{k}$), yet each dense weight is used once per image ($\text{FLOPs}/P = 2.00$). \texttt{SmallCNN} slides each $3\times 3$ filter across $32\times 32 = 1{,}024$ and $16\times 16 = 256$ spatial positions, reaching $566.32\text{ FLOPs}/P$ and $3.34\times$ higher total FLOPs ($11.40\text{M}$ vs.\ $3.42\text{M}$).
+
+Second, \texttt{DeepCNN} has $2.43\times$ more parameters than \texttt{MediumCNN} ($2.80\text{M}$ vs.\ $1.15\text{M}$), yet \texttt{MediumCNN} executes $9.5\%$ more FLOPs ($306.45\text{M}$ vs.\ $279.83\text{M}$). From Eq.~\eqref{eq:mac_conv}, \texttt{MediumCNN} jumps straight to $64$ channels at full $32\times 32$ resolution and $128$ channels at $16\times 16$ with two layers per block, whereas \texttt{DeepCNN} stays at $32$ channels on $32\times 32$ maps and only widens to $256$ channels once spatial size drops to $4\times 4$.
 
 \subsection{Space Complexity: Parameters, Activations, and Optimizer State}
 Memory consumption on GPU and host RAM decomposes into static model state and batch-proportional activation tensors:
@@ -82,9 +80,8 @@ and associated operational carbon emissions follow the grid-intensity conversion
 \end{equation}
 where $E(n)$ is in Joules, $3.6\times 10^6\text{ J/kWh}$ converts to kilowatt-hours, and $I_{\text{grid}}$ is the regional carbon intensity ($\text{gCO}_2\text{e}/\text{kWh}$).
 
-Combining Eq.~\eqref{eq:time_train} and Eq.~\eqref{eq:energy_model} explains why empirical energy $E(n)$ diverges systematically from naive parameter counts $P$ (and even from raw FLOPs):
-\begin{enumerate}
-    \item \textbf{Arithmetic Intensity and the Memory-Bandwidth Wall:} Under the roofline model, a kernel's achievable throughput is bounded by $\min(\pi_{\text{peak}}, \text{BW}_{\text{mem}} \cdot \text{AI})$, where $\text{AI} = \text{FLOPs}/\text{Bytes}$ is arithmetic intensity. \texttt{MLP} exhibits $\text{FLOPs}/P = 2.00$, meaning streaming $6.52\text{ MiB}$ of dense weights from GDDR6 VRAM saturates memory bandwidth before saturating CUDA/Tensor cores, yielding low GPU utilization and lower instantaneous $P_{\text{dyn}}(t)$. Conversely, high weight reuse in \texttt{MediumCNN} ($266.74\text{ FLOPs}/P$) shifts execution toward compute-bound kernels with higher average wattage $P_{\text{avg}}$.
-    \item \textbf{Fixed Kernel-Launch, DataLoader, and Static-Power Overheads:} For lightweight models (\texttt{MLP} and \texttt{SmallCNN}) at small $n$, CPU-side PyTorch dispatch, host-to-device transfers, and CUDA kernel launch latency dominate wall-clock time $T(n)$. Because $P_{\text{idle}}$ (plus static board draw) is integrated over the full duration $T(n)$, underutilized intervals inflate Joules per FLOP. Consequently, \texttt{SmallCNN} can exhibit execution times close to \texttt{MLP} despite $3.34\times$ higher FLOPs, whereas \texttt{MediumCNN} and \texttt{DeepCNN} amortize launch overhead across heavier compute kernels and batch parallelism ($B = 128$).
-    \item \textbf{Depth vs.\ Width Scheduling:} Although \texttt{MediumCNN} executes $9.5\%$ more FLOPs than \texttt{DeepCNN}, \texttt{DeepCNN} invokes $20$ sequential convolutional layers (including residual additions and $1\times 1$ projections) versus $6$ convolutional layers in \texttt{MediumCNN}. Sequential kernel launches and smaller $4\times 4$ tensor tiles in Stage~4 can reduce GPU occupancy relative to \texttt{MediumCNN}'s larger $32\times 32$ and $16\times 16$ GEMM/Winograd convolutions, demonstrating why empirical profiling is indispensable alongside analytical FLOP counts.
-\end{enumerate}
+Putting Eq.~\eqref{eq:time_train} and Eq.~\eqref{eq:energy_model} together explains why measured energy $E(n)$ does not simply track parameter count $P$, or even raw FLOPs. Under the roofline model, kernel throughput is limited by $\min(\pi_{\text{peak}}, \text{BW}_{\text{mem}} \cdot \text{AI})$, where $\text{AI} = \text{FLOPs}/\text{Bytes}$ is arithmetic intensity. Because \texttt{MLP} has $\text{FLOPs}/P = 2.00$, streaming $6.52\text{ MiB}$ of weights from GDDR6 memory hits the bandwidth limit before keeping the CUDA cores busy, leaving GPU utilization and dynamic power $P_{\text{dyn}}(t)$ low. Stronger weight reuse in \texttt{MediumCNN} ($266.74\text{ FLOPs}/P$) shifts work toward compute-bound execution and higher average power $P_{\text{avg}}$.
+
+Fixed launch and data-transfer overheads also matter for lightweight models. For \texttt{MLP} and \texttt{SmallCNN}, especially at small $n$, CPU-side PyTorch dispatch, host-to-device copies, and CUDA kernel launches account for a large share of runtime $T(n)$. Static idle power $P_{\text{idle}}$ accumulates across the entire interval, raising Joules per FLOP and keeping \texttt{SmallCNN} close to \texttt{MLP} in wall-clock time despite $3.34\times$ more FLOPs; larger models amortize this overhead over heavier batched kernels ($B = 128$).
+
+Finally, depth and width schedule differently on a GPU. Even though \texttt{MediumCNN} performs $9.5\%$ more FLOPs than \texttt{DeepCNN}, \texttt{DeepCNN} runs $20$ sequential convolutional layers (plus residual additions and $1\times 1$ shortcuts) compared with $6$ wider convolutions in \texttt{MediumCNN}. Sequential launches and smaller $4\times 4$ tiles in Stage~4 can lower occupancy relative to \texttt{MediumCNN}'s larger $32\times 32$ and $16\times 16$ convolutions, which is why direct hardware measurement is needed alongside analytical FLOP counts.
